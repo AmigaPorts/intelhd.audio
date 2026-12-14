@@ -8,8 +8,11 @@ struct Fixture {
     bool headphones;
     bool sense_failure;
     bool enable_failure;
+    bool eapd_failure;
+    bool playing;
     unsigned writes;
     unsigned control[6];
+    unsigned eapd[6];
     unsigned stream;
 };
 
@@ -39,7 +42,7 @@ static bool command(void* context, uint32_t word, uint32_t* result)
                 *result = 1;
                 break;
             case 12:
-                *result = node == 5 ? 0x1c : 0x10;
+                *result = (1u << 16) | (node == 5 ? 0x1c : 0x10);
                 break;
             case 14:
                 *result = node == 2 ? 0 : 1;
@@ -63,7 +66,19 @@ static bool command(void* context, uint32_t word, uint32_t* result)
         assert(!f->control[4] || !f->control[5]);
         ++f->writes;
     } else if (verb == 0x706) {
+        assert(!f->playing);
         f->stream = payload;
+        ++f->writes;
+    } else if (verb == 0xf0c) {
+        assert(node < 6);
+        if (f->eapd_failure && f->control[node]) {
+            return false;
+        }
+        *result = f->eapd[node];
+    } else if (verb == 0x70c) {
+        assert(node < 6);
+        assert((payload & ~2u) == 5);
+        f->eapd[node] = payload;
         ++f->writes;
     } else {
         assert(verb == 0x200 || verb == 0x701 || verb == 0x705);
@@ -75,6 +90,7 @@ static bool command(void* context, uint32_t word, uint32_t* result)
 int main(void)
 {
     struct Fixture f = {0};
+    f.eapd[4] = f.eapd[5] = 5;
     struct HdaCodec codec = {.context = &f, .command = command};
     assert(hdaFindAnalog(&codec));
     assert(!f.writes);
@@ -83,6 +99,7 @@ int main(void)
     assert(!hdaEnableAnalog(&codec, 0));
     assert(hdaEnableAnalog(&codec, 1));
     assert(f.stream == 16 && f.control[4] == 0x40 && !f.control[5]);
+    f.playing = true;
     unsigned writes = f.writes;
     assert(hdaRouteAnalog(&codec) && f.writes == writes);
 
@@ -93,6 +110,27 @@ int main(void)
     f.enable_failure = false;
     assert(hdaRouteAnalog(&codec));
     assert(!f.control[4] && f.control[5] == 0xc0);
+
+    f.headphones = false;
+    f.eapd_failure = true;
+    assert(!hdaRouteAnalog(&codec));
+    assert(!f.control[4] && !f.control[5] && !codec.routing_valid);
+    f.eapd_failure = false;
+    assert(hdaRouteAnalog(&codec));
+    assert(f.control[4] == 0x40 && !f.control[5]);
+
+    for (unsigned i = 0; i < 100; ++i) {
+        f.headphones = !f.headphones;
+        assert(hdaRouteAnalog(&codec));
+        assert(f.stream == 16);
+        assert(f.headphones ? (!f.control[4] && f.control[5] == 0xc0)
+                           : (f.control[4] == 0x40 && !f.control[5]));
+        assert(f.eapd[4] == (f.headphones ? 5 : 7));
+        assert(f.eapd[5] == (f.headphones ? 7 : 5));
+    }
+
+    f.headphones = true;
+    assert(hdaRouteAnalog(&codec));
     f.sense_failure = true;
     assert(!hdaRouteAnalog(&codec));
     assert(!f.control[4] && f.control[5] == 0xc0);
@@ -101,11 +139,12 @@ int main(void)
     assert(hdaRouteAnalog(&codec));
     assert(f.control[4] == 0x40 && !f.control[5]);
 
+    f.playing = false;
     hdaMuteAnalog(&codec);
     assert(!f.control[4] && !f.control[5] && !f.stream);
     f.enable_failure = true;
     assert(!hdaEnableAnalog(&codec, 1));
     assert(!f.control[4] && !f.control[5] && !f.stream);
-    puts("Analog topology, speaker/headphone exclusion, jack transitions and failure cleanup passed.");
+    puts("Analog topology, live jack transitions, stream preservation and failure cleanup passed.");
     return 0;
 }

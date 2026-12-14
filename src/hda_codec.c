@@ -172,6 +172,9 @@ bool hdaRouteAnalog(struct HdaCodec* codec)
     // Disable the old output before enabling the other one.
     if (!outputPin(codec, &codec->speaker, false) || !outputPin(codec, &codec->headphone, false) ||
         !outputPin(codec, headphones ? &codec->headphone : &codec->speaker, true)) {
+        /* Pin control may have succeeded before the external amplifier verb failed. */
+        outputPin(codec, &codec->speaker, false);
+        outputPin(codec, &codec->headphone, false);
         codec->routing_valid = false;
         return false;
     }

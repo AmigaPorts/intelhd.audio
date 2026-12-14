@@ -41,6 +41,7 @@ struct HdaController {
     struct timerequest timer;
     ULONG frequency, last_sense;
     volatile LONG output_volume;
+    volatile BOOL stream_error;
     struct HdaDma rings, playback;
     struct Interrupt interrupt;
     struct HdaCodec codec;
@@ -327,7 +328,10 @@ static ULONG interrupt(ULONG vector asm("d0"), struct HdaController* c asm("a1")
         return 0;
     }
     w8(c, c->stream + 3, status);
-    if (c->worker && (status & 4)) {
+    if (status & 0x18) {
+        c->stream_error = TRUE;
+    }
+    if (c->worker) {
         Signal(c->worker, c->signal_mask);
     }
     return 1;
@@ -387,6 +391,7 @@ BOOL hdaStart(struct HdaController* c, ULONG frames, struct Task* worker, ULONG 
         goto fail;
     }
     c->server = TRUE;
+    c->stream_error = FALSE;
     c->worker = worker;
     c->signal_mask = signal_mask;
     w32(c, INTCTL, 0x80000000UL | c->irq_bit);
@@ -403,7 +408,7 @@ fail:
 
 BOOL hdaSubmit(struct HdaController* c, const WORD* stereo, ULONG frames)
 {
-    if (!c || !c->running || !stereo || frames != c->period_bytes / 4) {
+    if (!c || !c->running || c->stream_error || !stereo || frames != c->period_bytes / 4) {
         return FALSE;
     }
     ULONG now = ticks(c);
