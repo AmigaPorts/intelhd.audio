@@ -184,6 +184,10 @@ static APTR initDriver(struct AudioBase* base asm("d0"), BPTR seglist asm("a0"),
     base->exec = SysBase;
     base->seglist = seglist;
     base->pci = OpenLibrary("pcie.library", 2);
+    if (!base->pci) {
+        base->pci = OpenLibrary("bcmpcie.library", 2);
+    }
+
     base->utility = OpenLibrary("utility.library", 36);
     if (!base->pci || !base->utility) {
         if (base->pci) {
