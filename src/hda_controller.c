@@ -47,7 +47,7 @@ struct HdaController {
     struct HdaCodec codec;
     struct Task* worker;
     ULONG signal_mask, period_bytes, irq_bit, stream, regsize;
-    unsigned corb_mask, rirb_mask, write, read;
+    unsigned corb_mask, rirb_mask, write, read, refill;
     UWORD original_command;
     BOOL owned, linked, vectors, server, configured, running, command_timeout;
 };
@@ -397,6 +397,7 @@ BOOL hdaStart(struct HdaController* c, ULONG frames, struct Task* worker, ULONG 
     }
     c->server = TRUE;
     c->stream_error = FALSE;
+    c->refill = 0;
     c->worker = worker;
     c->signal_mask = signal_mask;
     w32(c, INTCTL, 0x80000000UL | c->irq_bit);
@@ -409,6 +410,14 @@ BOOL hdaStart(struct HdaController* c, ULONG frames, struct Task* worker, ULONG 
 fail:
     hdaStop(c);
     return FALSE;
+}
+
+BOOL hdaPeriodDue(struct HdaController* c)
+{
+    ULONG position = reg32(c, c->stream + 4);
+
+    /* hdaSubmit() reports a stream that has failed. */
+    return c->stream_error || position >= PERIODS * c->period_bytes || position / c->period_bytes != c->refill;
 }
 
 BOOL hdaSubmit(struct HdaController* c, const WORD* stereo, ULONG frames)
@@ -424,13 +433,13 @@ BOOL hdaSubmit(struct HdaController* c, const WORD* stereo, ULONG frames)
         c->last_sense = now;
     }
 
-    ULONG position = reg32(c, c->stream + 4);
-    if (position >= PERIODS * c->period_bytes) {
+    if (reg32(c, c->stream + 4) >= PERIODS * c->period_bytes) {
         return FALSE;
     }
 
-    /* The period which has just retired is furthest away from the DMA reader. */
-    unsigned period = (position / c->period_bytes + PERIODS - 1) % PERIODS;
+    /* The oldest period which has retired since it was filled. */
+    unsigned period = c->refill;
+    c->refill = (period + 1) % PERIODS;
     volatile UWORD* buffer = (volatile UWORD*)(c->playback.data + 128 + period * c->period_bytes);
     LONG volume = c->output_volume;
     for (ULONG i = 0; i < frames * 2; ++i) {
