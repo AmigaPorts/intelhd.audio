@@ -10,6 +10,8 @@ struct HdaController;
 
 struct HdaController* hdaOpen(struct ExecBase* SysBase, struct Library* PCIEBase);
 BOOL hdaStart(struct HdaController* card, ULONG frames, struct Task* worker, ULONG signal_mask);
+/* Whether a period waits for new samples. One signal can stand for several periods. */
+BOOL hdaPeriodDue(struct HdaController* card);
 BOOL hdaSubmit(struct HdaController* card, const WORD* stereo, ULONG frames);
 void hdaStop(struct HdaController* card);
 void hdaClose(struct HdaController* card);

@@ -74,7 +74,11 @@ static void workerMain(void)
             break;
         }
 
-        if (!mixPeriod(stream) || !hdaSubmit(stream->controller, stream->period, HDA_FRAMES)) {
+        BOOL ok = TRUE;
+        while (ok && hdaPeriodDue(stream->controller)) {
+            ok = mixPeriod(stream) && hdaSubmit(stream->controller, stream->period, HDA_FRAMES);
+        }
+        if (!ok) {
             break;
         }
     }
