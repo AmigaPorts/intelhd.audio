@@ -180,6 +180,10 @@ static bool command(void* context, uint32_t verb, uint32_t* result)
     ULONG start = ticks(c);
     do {
         unsigned end = reg16(c, RIRB + 8) & c->rirb_mask;
+        if (c->read != end) {
+            /* A controller may stop at RINTCNT responses until this is acknowledged. */
+            w8(c, RIRB + 13, 5);
+        }
         while (c->read != end) {
             c->read = (c->read + 1) & c->rirb_mask;
             bytes = 2 * sizeof(ULONG);
@@ -247,7 +251,8 @@ static BOOL setup(struct HdaController* c)
     w16(c, RIRB + 8, 0x8000);
     w16(c, RIRB + 10, 1);
     w8(c, RIRB + 13, 5);
-    w8(c, RIRB + 12, 2);
+    /* Response status is polled: INTCTL keeps controller interrupts off. */
+    w8(c, RIRB + 12, 3);
     w8(c, CORB + 12, 2);
 
     c->codec.context = c;
