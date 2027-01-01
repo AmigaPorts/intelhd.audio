@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.14.0)
-project(intelhd.audio LANGUAGES C VERSION 4.1)
+project(intelhd.audio LANGUAGES C VERSION 4.2)
 
 set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 
@@ -21,6 +21,7 @@ add_executable(intelhd.audio
     src/exclusion.c
     src/playback.c
     src/hda_controller.c
+    src/master.c
     src/hda_codec.c
 )
 
@@ -56,7 +57,17 @@ add_executable(IntelHdTone EXCLUDE_FROM_ALL tests/tone.c)
 target_compile_options(IntelHdTone PRIVATE -m68020 -mcrt=clib2 -Os -Wall -Wextra -Werror)
 target_link_options(IntelHdTone PRIVATE -m68020 -mcrt=clib2)
 
-add_executable(IntelHdInfo EXCLUDE_FROM_ALL tests/controller_test.c src/hda_controller.c src/hda_codec.c)
+add_executable(IntelHdVolume src/volume.c src/master.c)
+target_include_directories(IntelHdVolume PRIVATE include/internal)
+target_compile_options(IntelHdVolume PRIVATE -m68020 -mcrt=nix20 -Os -Wall -Wextra -Werror)
+target_link_options(IntelHdVolume PRIVATE -m68020 -mcrt=nix20)
+
+add_executable(IntelHdMasterTest EXCLUDE_FROM_ALL tests/master_test.c)
+target_include_directories(IntelHdMasterTest PRIVATE include/internal)
+target_compile_options(IntelHdMasterTest PRIVATE -m68020 -mcrt=nix20 -Os -Wall -Wextra -Werror)
+target_link_options(IntelHdMasterTest PRIVATE -m68020 -mcrt=nix20)
+
+add_executable(IntelHdInfo EXCLUDE_FROM_ALL tests/controller_test.c src/hda_controller.c src/hda_codec.c src/master.c)
 target_compile_definitions(IntelHdInfo PRIVATE INTELHD_DIAGNOSTIC)
 target_include_directories(IntelHdInfo PRIVATE include/internal)
 target_compile_options(IntelHdInfo PRIVATE -m68020 -mcrt=nix20 -Os -Wall -Wextra -Werror)
@@ -72,5 +83,6 @@ add_project_info(
 add_aminet_readme_generator(intelhd.audio "intelhd.audio.readme")
 
 install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/intelhd.audio" DESTINATION Devs/AHI)
+install(TARGETS IntelHdVolume RUNTIME DESTINATION Utilities)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/INTELHD" DESTINATION Devs/AudioModes)
 install(FILES README.md SOURCES.md LICENSE DESTINATION Documentation/intelhd.audio)

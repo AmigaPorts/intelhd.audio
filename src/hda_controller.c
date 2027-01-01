@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #include "hda_controller.h"
 #include "hda_codec.h"
+#include "master.h"
 
 #include <devices/timer.h>
 #include <exec/interrupts.h>
@@ -41,6 +42,7 @@ struct HdaController {
     struct timerequest timer;
     ULONG frequency, last_sense;
     volatile LONG output_volume;
+    struct HdaMaster* master;
     volatile BOOL stream_error;
     struct HdaDma rings, playback;
     struct Interrupt interrupt;
@@ -179,6 +181,12 @@ static bool command(void* context, uint32_t verb, uint32_t* result)
 
     ULONG start = ticks(c);
     do {
+        /* RINTCNT is one. Acknowledge each response batch so the
+         * controller can consume the next command. Leave overrun alone. */
+        if (reg8(c, RIRB + 13) & 1) {
+            w8(c, RIRB + 13, 1);
+        }
+
         unsigned end = reg16(c, RIRB + 8) & c->rirb_mask;
         while (c->read != end) {
             c->read = (c->read + 1) & c->rirb_mask;
@@ -247,7 +255,9 @@ static BOOL setup(struct HdaController* c)
     w16(c, RIRB + 8, 0x8000);
     w16(c, RIRB + 10, 1);
     w8(c, RIRB + 13, 5);
-    w8(c, RIRB + 12, 2);
+    /* Enable response status and DMA. INTCTL still masks controller
+     * interrupts, so only stream interrupts reach the playback server. */
+    w8(c, RIRB + 12, 3);
     w8(c, CORB + 12, 2);
 
     c->codec.context = c;
@@ -294,6 +304,10 @@ static struct HdaController* openBoard(struct ExecBase* SysBase, struct Library*
     struct EClockVal now;
     c->frequency = ReadEClock(&now);
     if (!c->frequency || !pci_set_master(board) || !setup(c)) {
+        goto fail;
+    }
+    c->master = hdaMaster(SysBase);
+    if (!c->master) {
         goto fail;
     }
     return c;
@@ -427,11 +441,9 @@ BOOL hdaSubmit(struct HdaController* c, const WORD* stereo, ULONG frames)
     /* The period which has just retired is furthest away from the DMA reader. */
     unsigned period = (position / c->period_bytes + PERIODS - 1) % PERIODS;
     volatile UWORD* buffer = (volatile UWORD*)(c->playback.data + 128 + period * c->period_bytes);
-    LONG volume = c->output_volume;
-    for (ULONG i = 0; i < frames * 2; ++i) {
-        LONG sample = (LONG)stereo[i] * volume / 0x10000;
-        buffer[i] = __builtin_bswap16((UWORD)sample);
-    }
+    LONG volume = hdaEffectiveVolume(c->output_volume, c->master->setting);
+    hdaWriteSamples(buffer, stereo, frames, volume);
+
     struct ExecBase* SysBase = c->exec;
     ULONG bytes = c->period_bytes;
     CachePreDMA((APTR)buffer, &bytes, DMA_ReadFromRAM);
